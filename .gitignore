@@ -1,0 +1,28 @@
+# Compiled binaries
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+
+# Coverage / profiling output
+*.out
+coverage.txt
+coverage.html
+
+# Go build/vendor artifacts
+/bin/
+/dist/
+vendor/
+
+# Environment / secrets
+.env
+.env.*
+*.local
+
+# Editor/OS cruft
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
