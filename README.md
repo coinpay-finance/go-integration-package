@@ -1,161 +1,49 @@
-# go-integration-package
+# CoinPay Go SDK
 
-Official Go SDK for the [CoinPay](https://coinpay.finance) merchant payment API. Zero third-party dependencies — built entirely on the Go standard library.
+Server-side Go client for the current [CoinPay merchant API](https://coinpay.finance). It has no third-party dependencies and uses decimal strings for money.
 
-This is a sibling to CoinPay's `php-integration` (framework-agnostic PHP) and `laravel-integration` (Laravel) SDKs, implementing the same API contract idiomatically for Go.
-
-## Installation
+## Install
 
 ```sh
-go get github.com/coinpay-finance/go-integration-package
+go get github.com/coinpay-finance/go-integration-package@latest
 ```
 
-Requires Go 1.21 or later.
+Requires Go 1.21 or later. This package replaces the legacy `/api/v1/coin-pay` payment endpoints with the current `/v1/invoices` API. Existing integrations must update their calls; the old `CreatePayment` and `GetPaymentStatus` methods are not part of this API.
 
-## Usage
-
-### Creating a client
+## Create and read an invoice
 
 ```go
-import coinpay "github.com/coinpay-finance/go-integration-package"
+package main
 
-client := coinpay.NewClient("your-api-key")
-```
+import (
+    "context"
+    "log"
+    "os"
 
-Options are available for staging environments, custom `*http.Client`s, and timeouts:
-
-```go
-client := coinpay.NewClient(
-    "your-api-key",
-    coinpay.WithBaseURL("https://staging.coinpay.finance/api/v1/coin-pay"),
-    coinpay.WithTimeout(15*time.Second),
-    // coinpay.WithHTTPClient(myCustomHTTPClient), // takes precedence over WithTimeout
+    coinpay "github.com/coinpay-finance/go-integration-package"
 )
-```
 
-### Creating a payment
-
-```go
-ctx := context.Background()
-
-resp, err := client.CreatePayment(ctx, coinpay.CreatePaymentRequest{
-    Amount:      25.00,
-    RedirectURL: "https://merchant.example.com/checkout/return",
-    ClientRefID: "order-1042",
-    // Optional fields:
-    // PayerIdentity: "...",
-    // Name:          "Jane Doe",
-    // Description:   "Order #1042",
-    // NationalCode:  "...",
-})
-if err != nil {
-    var apiErr *coinpay.APIError
-    if errors.As(err, &apiErr) {
-        log.Printf("CoinPay rejected the payment: status=%d message=%q", apiErr.StatusCode, apiErr.Message)
-    }
-    return err
-}
-
-fmt.Println("redirect the payer to:", resp.URL)
-fmt.Println("transaction id:", resp.TransactionID)
-```
-
-### Checking payment status
-
-```go
-status, err := client.GetPaymentStatus(ctx, resp.TransactionID)
-if err != nil {
-    var apiErr *coinpay.APIError
-    if errors.As(err, &apiErr) {
-        log.Printf("status check failed: status=%d message=%q", apiErr.StatusCode, apiErr.Message)
-    }
-    return err
-}
-
-fmt.Printf("status=%s amount=%v hash=%s network=%s\n",
-    status.Status, status.Amount, status.TransactionHash, status.Network)
-```
-
-> **Note on `GetPaymentStatus`'s endpoint shape:** it calls `GET {baseURL}` — the bare base URL, with no `/payment` or other path segment, plus a `transaction_id` query parameter. That's unusual for a REST API (it's the same endpoint used to *create* a payment, minus the `/payment` segment), but it matches what CoinPay's other official SDKs do today, and there's no independent way to verify a "more correct" shape from this package alone. Worth confirming against CoinPay's API docs/team.
-
-### Verifying inbound webhooks
-
-CoinPay signs webhook requests two ways:
-
-- **Current (primary): HMAC-SHA256.** Headers `X-Coinpay-Signature: v1=<hex-hmac-sha256>`, `X-Coinpay-Timestamp: <unix-seconds>`, `X-Coinpay-Delivery: <uuid>`. The signature covers `"{timestamp}.{deliveryID}.{rawBody}"`.
-- **Legacy (deprecated but still supported):** a static shared-secret header, `SECRET`, compared directly against your configured webhook secret.
-
-Prefer the HMAC scheme for new integrations; only fall back to the legacy comparator for webhooks you know are still signed the old way.
-
-**Important:** `VerifySignature` needs the *raw, unmodified* request body bytes — exactly as received, before any JSON decoding. `http.Request.Body` can only be read once, so read it yourself first, verify the signature against those bytes, and only then decode JSON from a fresh reader over the same bytes:
-
-```go
-func webhookHandler(w http.ResponseWriter, r *http.Request) {
-    rawBody, err := io.ReadAll(r.Body)
-    if err != nil {
-        http.Error(w, "failed to read body", http.StatusBadRequest)
-        return
-    }
-    defer r.Body.Close()
-
-    // HMAC-SHA256 (current, primary scheme):
-    ok, err := coinpay.VerifySignature(
-        rawBody,
-        r.Header.Get("X-Coinpay-Timestamp"),
-        r.Header.Get("X-Coinpay-Delivery"),
-        r.Header.Get("X-Coinpay-Signature"),
-        webhookSecret,
-    )
-    if err != nil || !ok {
-        http.Error(w, "invalid signature", http.StatusUnauthorized)
-        return
-    }
-
-    // Only decode JSON *after* verifying against the raw bytes.
-    var payload coinpay.WebhookPayload
-    if err := json.Unmarshal(rawBody, &payload); err != nil {
-        http.Error(w, "invalid payload", http.StatusBadRequest)
-        return
-    }
-
-    log.Printf("payment %s is now %s", payload.TransactionID, payload.Status)
-    w.WriteHeader(http.StatusOK)
+func main() {
+    client, err := coinpay.New(os.Getenv("COINPAY_API_BASE_URL"), os.Getenv("COINPAY_API_KEY"))
+    if err != nil { log.Fatal(err) }
+    invoice, err := client.CreateInvoice(context.Background(), coinpay.CreateInvoiceRequest{
+        Asset: "BTC", Amount: "0.00000001", OrderID: "order-123",
+    }, "order-123-idempotency")
+    if err != nil { log.Fatal(err) }
+    current, err := client.GetInvoice(context.Background(), invoice.ID)
+    if err != nil { log.Fatal(err) }
+    log.Printf("invoice %s: %s", current.ID, current.Status)
 }
 ```
 
-For a webhook still using the legacy static-secret scheme:
+`COINPAY_API_BASE_URL` is the API origin, such as `https://api.coinpay.finance`. The client sends the store API key as `Authorization: Bearer <key>`. Keep it on your server. Use a distinct, stable idempotency key for each order. Fiat-priced invoices use `PriceCurrency` and `PriceAmount` as decimal strings; optionally set `Asset`, or let the payer choose a coin.
 
-```go
-if !coinpay.VerifyLegacySecret(r.Header.Get("SECRET"), webhookSecret) {
-    http.Error(w, "invalid signature", http.StatusUnauthorized)
-    return
-}
-```
+`ListAssets` returns enabled coins and networks. `GetInvoice` reads current status. API errors implement `*coinpay.Problem` with the HTTP status, title, and detail from the RFC 9457 response.
 
-`VerifySignature` rejects timestamps more than `coinpay.MaxWebhookClockSkew` (300 seconds) away from the current time, in either direction, to guard against replay attacks. Failures are reported via sentinel errors (`coinpay.ErrInvalidSignature`, `coinpay.ErrTimestampOutOfRange`, `coinpay.ErrMissingSecret`, `coinpay.ErrInvalidSignatureFormat`, `coinpay.ErrInvalidTimestamp`) that you can check with `errors.Is`.
+## Verify webhooks
 
-## Error handling
+Pass the raw request body and the `CoinPay-Signature` header to `VerifyWebhook(secret, body, header, time.Now())`. It validates the `t=<unix>,v1=<hex>` HMAC-SHA256 signature and rejects timestamps outside five minutes. Deduplicate deliveries with the `CoinPay-Delivery` header in durable storage before applying a payment event. Never use a browser redirect to mark an order paid.
 
-Every method that talks to the API returns a `*coinpay.APIError` on failure — either a non-200 HTTP response, or a 200 response missing fields the SDK expects. Use `errors.As` to inspect it:
+## Contract and tests
 
-```go
-var apiErr *coinpay.APIError
-if errors.As(err, &apiErr) {
-    fmt.Println(apiErr.StatusCode) // HTTP status code
-    fmt.Println(apiErr.Message)    // API's "message" field, if present
-}
-```
-
-## Testing
-
-```sh
-go vet ./...
-go build ./...
-go test ./...
-```
-
-All network calls in the test suite are made against local `httptest` servers — no live CoinPay credentials or network access are required.
-
-## License
-
-See the repository's license file (if present) or contact CoinPay for licensing terms.
+The API source of truth is `contracts/openapi.yaml` in the CoinPay backend. Run `go test ./...` and `go vet ./...` in this repository. Contract tests use a local HTTP server; live payment behavior requires a configured test store and API.
