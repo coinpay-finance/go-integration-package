@@ -8,7 +8,7 @@ Server-side Go client for the current [CoinPay merchant API](https://coinpay.fin
 go get github.com/coinpay-finance/go-integration-package@latest
 ```
 
-Requires Go 1.21 or later. This package replaces the legacy `/api/v1/coin-pay` payment endpoints with the current `/v1/invoices` API. Existing integrations must update their calls; the old `CreatePayment` and `GetPaymentStatus` methods are not part of this API.
+Requires Go 1.21 or later. Invoice creation and status use `/v1/invoices`.
 
 ## Create and read an invoice
 
