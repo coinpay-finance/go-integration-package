@@ -28,6 +28,7 @@ func main() {
     if err != nil { log.Fatal(err) }
     invoice, err := client.CreateInvoice(context.Background(), coinpay.CreateInvoiceRequest{
         Asset: "BTC", Amount: "0.00000001", OrderID: "order-123",
+        Payer: &coinpay.Payer{Ref: "customer-123", Email: "buyer@example.com"},
     }, "order-123-idempotency")
     if err != nil { log.Fatal(err) }
     current, err := client.GetInvoice(context.Background(), invoice.ID)
@@ -37,6 +38,8 @@ func main() {
 ```
 
 `COINPAY_API_BASE_URL` is the API origin, such as `https://api.coinpay.finance`. The client sends the store API key as `Authorization: Bearer <key>`. Keep it on your server. Use a distinct, stable idempotency key for each order. Fiat-priced invoices use `PriceCurrency` and `PriceAmount` as decimal strings; optionally set `Asset`, or let the payer choose a coin.
+
+Set `Payer.Ref` to your stable customer ID, or provide `Payer.Email` for a guest. Without either field, the invoice cannot be grouped in CoinPay's customer list. Do not use the order ID as a customer ID.
 
 `ListAssets` returns enabled coins and networks. `GetInvoice` reads current status. API errors implement `*coinpay.Problem` with the HTTP status, title, and detail from the RFC 9457 response.
 
